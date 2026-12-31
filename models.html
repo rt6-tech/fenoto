@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Models Catalog — Orka Hybrid Proxy E3</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div>
+        <h1 data-brand="shortName">Models Catalog</h1>
+        <small id="edgeLabel">Edge: loading...</small>
+      </div>
+    </div>
+    <nav>
+      <a href="./prime.html">Prime</a>
+      <a href="./models.html" class="active">Models</a>
+      <a href="./health.html">Health</a>
+      <a href="./current.html">Current</a>
+      <a href="./extra.html">Extra</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="toolbar">
+      <input id="searchInput" type="search" placeholder="Search model id, gemini, nemotron, service..." />
+      <select id="colorFilter">
+        <option value="all">All Colors (3-state)</option>
+        <option value="green">Green — Available</option>
+        <option value="purple">Purple — Unsure / Higher Tier</option>
+        <option value="red">Red — Unavailable</option>
+      </select>
+      <select id="serviceFilter">
+        <option value="all">All Services</option>
+      </select>
+      <label class="toggle-pill">
+        <input id="multiOnly" type="checkbox" />
+        Multi-service only
+      </label>
+      <input id="edgeInput" type="text" placeholder="http://127.0.0.1:8080" />
+      <button id="refreshBtn" class="primary" type="button">Refresh</button>
+    </section>
+
+    <section class="stats">
+      <div class="stat"><div class="label">Total Models</div><div id="statTotal" class="val">0</div></div>
+      <div class="stat"><div class="label">Green (Available)</div><div id="statGreen" class="val green">0</div></div>
+      <div class="stat"><div class="label">Purple (Unsure)</div><div id="statPurple" class="val purple">0</div></div>
+      <div class="stat"><div class="label">Red (Unavailable)</div><div id="statRed" class="val red">0</div></div>
+      <div class="stat"><div class="label">Multi-Service</div><div id="statMulti" class="val cyan">0</div></div>
+    </section>
+
+    <div class="status-bar">
+      <span id="statusText">Loading union catalog...</span>
+      <span id="endpointText"></span>
+    </div>
+
+    <section id="grid" class="grid"></section>
+  </main>
+
+  <script src="./app.js"></script>
+  <script>
+    (() => {
+      const els = {
+        edgeLabel: document.getElementById("edgeLabel"),
+        edgeInput: document.getElementById("edgeInput"),
+        searchInput: document.getElementById("searchInput"),
+        colorFilter: document.getElementById("colorFilter"),
+        serviceFilter: document.getElementById("serviceFilter"),
+        multiOnly: document.getElementById("multiOnly"),
+        refreshBtn: document.getElementById("refreshBtn"),
+        statusText: document.getElementById("statusText"),
+        endpointText: document.getElementById("endpointText"),
+        grid: document.getElementById("grid"),
+        statTotal: document.getElementById("statTotal"),
+        statGreen: document.getElementById("statGreen"),
+        statPurple: document.getElementById("statPurple"),
+        statRed: document.getElementById("statRed"),
+        statMulti: document.getElementById("statMulti"),
+      };
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      if (!window.OrkaUI) {
+        if (els.edgeLabel) els.edgeLabel.textContent = "Edge: app.js not loaded";
+        if (els.statusText) {
+          els.statusText.textContent =
+            "Error: window.OrkaUI is undefined. Check that ./app.js exists and has no syntax errors.";
+        }
+        if (els.grid) {
+          els.grid.innerHTML =
+            '<div class="empty">Failed to initialize OrkaUI. Verify app.js is served alongside models.html.</div>';
+        }
+        return;
+      }
+
+      const {
+        getEdgeUrl,
+        setEdgeUrl,
+        loadCatalog,
+        filterModels,
+        renderColorPill,
+        renderServiceChips,
+        formatModelSpecifier,
+        hydrateBranding,
+      } = window.OrkaUI;
+
+      hydrateBranding?.();
+
+      let allModels = [];
+      els.edgeInput.value = getEdgeUrl();
+      els.edgeLabel.textContent = `Edge: ${getEdgeUrl()}`;
+
+      function updateStats(summary) {
+        const c = summary?.countsByColor || {};
+        els.statTotal.textContent = summary?.totalModels ?? allModels.length;
+        els.statGreen.textContent = c.green ?? 0;
+        els.statPurple.textContent = c.purple ?? 0;
+        els.statRed.textContent = c.red ?? 0;
+        els.statMulti.textContent = summary?.multiServiceModels ?? 0;
+      }
+
+      function populateServices(models) {
+        const prev = els.serviceFilter.value;
+        const services = Array.from(
+          new Set(models.flatMap((m) => m.services || []))
+        ).sort();
+        els.serviceFilter.innerHTML =
+          '<option value="all">All Services</option>' +
+          services.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+        if (services.includes(prev)) els.serviceFilter.value = prev;
+      }
+
+      function openInPrime(modelId, service = "") {
+        const spec = formatModelSpecifier(modelId, service);
+        const params = new URLSearchParams({ model: spec });
+        if (service) params.set("service", service);
+        window.location.href = `./prime.html?${params.toString()}`;
+      }
+
+      function render() {
+        const filtered = filterModels(allModels, {
+          query: els.searchInput.value,
+          color: els.colorFilter.value,
+          service: els.serviceFilter.value,
+          multiOnly: els.multiOnly.checked,
+        });
+
+        const ordered = [...filtered].sort((a, b) => {
+          if (a.multiService !== b.multiService) return a.multiService ? -1 : 1;
+          const rank = { green: 0, purple: 1, red: 2 };
+          const d = (rank[a.color] ?? 9) - (rank[b.color] ?? 9);
+          return d !== 0 ? d : a.id.localeCompare(b.id);
+        });
+
+        els.statusText.textContent = `Showing ${ordered.length} of ${allModels.length} models`;
+
+        if (ordered.length === 0) {
+          els.grid.innerHTML = '<div class="empty">No models match the current filters.</div>';
+          return;
+        }
+
+        els.grid.innerHTML = "";
+        for (const m of ordered) {
+          const card = document.createElement("article");
+          card.className = `card ${m.multiService ? "multi" : ""}`;
+
+          const top = document.createElement("div");
+          top.className = "card-top";
+          top.innerHTML = `
+            <div class="model-id">${escapeHtml(m.id)}</div>
+            ${renderColorPill(m.color)}
+          `;
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          meta.innerHTML = `
+            <span>tier: <strong>${escapeHtml(m.tier)}</strong></span>
+            <span>avail: <strong>${escapeHtml(m.availability)}</strong></span>
+            <span>primary: <strong>${escapeHtml(m.service)}</strong></span>
+          `;
+
+          const chips = renderServiceChips(m, (model, svc) => openInPrime(model.id, svc));
+
+          const actions = document.createElement("div");
+          actions.className = "card-actions";
+
+          const useBtn = document.createElement("button");
+          useBtn.type = "button";
+          useBtn.textContent = m.multiService ? "Use (Auto-Failover)" : "Use in Prime";
+          useBtn.addEventListener("click", () => openInPrime(m.id, ""));
+
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.textContent = "Copy ID";
+          copyBtn.addEventListener("click", async () => {
+            try {
+              await navigator.clipboard.writeText(m.id);
+              copyBtn.textContent = "Copied";
+              setTimeout(() => (copyBtn.textContent = "Copy ID"), 1100);
+            } catch {}
+          });
+
+          actions.append(useBtn, copyBtn);
+          card.append(top, meta, chips, actions);
+          els.grid.appendChild(card);
+        }
+      }
+
+      async function reload(force = false) {
+        const edgeUrl = setEdgeUrl(els.edgeInput.value);
+        els.edgeInput.value = edgeUrl;
+        els.edgeLabel.textContent = `Edge: ${edgeUrl}`;
+        els.statusText.innerHTML =
+          '<span class="spinner"></span> ' +
+          (force ? "Refreshing union catalog..." : "Loading union catalog...");
+
+        try {
+          const data = await loadCatalog({ refresh: force, edgeUrl });
+          allModels = data.models || [];
+          populateServices(allModels);
+          updateStats(data.summary);
+          els.endpointText.textContent = `Source: ${data.endpoint}`;
+          render();
+        } catch (err) {
+          const msg = err?.message || String(err);
+          els.statusText.textContent = `Error: ${msg}`;
+          els.grid.innerHTML = `<div class="empty">${escapeHtml(msg)}</div>`;
+        }
+      }
+
+      els.searchInput.addEventListener("input", render);
+      els.colorFilter.addEventListener("change", render);
+      els.serviceFilter.addEventListener("change", render);
+      els.multiOnly.addEventListener("change", render);
+      els.refreshBtn.addEventListener("click", () => reload(true));
+      els.edgeInput.addEventListener("change", () => reload(false));
+
+      reload(false);
+    })();
+  </script>
+</body>
+</html>
